@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "axios": "^1.13.6",
+    "axios": "^1.22.0",
     "lightweight-charts": "^5.1.0",
     "monaco-editor": "^0.57.0",
     "react": "^19.2.4",
@@ -34,6 +34,6 @@
     "vitest": "^4.1.0"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.1"
   }
 }

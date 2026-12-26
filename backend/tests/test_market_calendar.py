@@ -34,6 +34,14 @@ class TestIsTradingDay:
         assert not is_trading_day(date(2026, 3, 3))    # Holi, a Tuesday
         assert not is_trading_day(date(2026, 11, 10))  # Diwali-Balipratipada
 
+    def test_2027_holidays_are_listed(self):
+        """The list must cover 2027: without it every 2027 holiday would
+        count as a trading day from 1 January."""
+        assert sum(d.year == 2027 for d in market_calendar.NSE_HOLIDAYS) == 10
+        assert not is_trading_day(date(2027, 1, 26))   # Republic Day
+        assert not is_trading_day(date(2027, 10, 29))  # Diwali - Laxmi Pujan
+        assert is_trading_day(date(2027, 1, 1))        # not an NSE holiday
+
     def test_weekend_is_not_trading_day(self):
         assert not is_trading_day(date(2026, 3, 15))  # Sunday
         assert not is_trading_day(date(2026, 3, 14))  # Saturday
@@ -41,7 +49,7 @@ class TestIsTradingDay:
     def test_normal_weekday_is_trading_day(self):
         assert is_trading_day(date(2026, 3, 16))  # Monday, no holiday
 
-    def test_every_2026_holiday_is_a_weekday(self):
+    def test_every_listed_holiday_is_a_weekday(self):
         """Weekend holidays should be omitted from the list — the weekend
         rule already covers them."""
         for d in market_calendar.NSE_HOLIDAYS:
