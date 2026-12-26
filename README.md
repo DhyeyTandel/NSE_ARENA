@@ -90,8 +90,12 @@ NSE_ARENA/
 │   │       └── websocket.py    # Live price WebSocket
 │   ├── market_data/            # yfinance fetcher & Redis broadcaster
 │   ├── services/
-│   │   └── trading.py          # Validated trade execution (used by both
-│   │                           #   the human /trades route and the AI agent)
+│   │   ├── trading.py          # Validated trade execution (used by both
+│   │   │                       #   the human /trades route and the AI agent)
+│   │   ├── settlement.py       # T+1: turns due lots into sellable holdings
+│   │   ├── seasons.py          # Season end and rollover to the next one
+│   │   ├── scoring.py          # Daily closing values and trader scores
+│   │   └── maintenance.py      # Runs the three above every 5 minutes
 │   ├── engine/                 # Standalone order-matching exercise (SortedDict
 │   │                           #   order book, price-time priority) — NOT wired
 │   │                           #   into the live trade path, see engine/matching.py

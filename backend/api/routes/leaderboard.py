@@ -70,7 +70,7 @@ async def get_leaderboard(request: Request, db: AsyncSession = Depends(get_db)):
             .where(TraderScore.user_id == user.id, TraderScore.season_id == season.id)
             .order_by(TraderScore.calculated_at.desc())
         )
-        score = score_result.scalar_one_or_none()
+        score = score_result.scalars().first()
 
         initials = user.username[:2].upper()
 

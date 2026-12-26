@@ -10,6 +10,13 @@ const FACTOR_DEFS = [
   { name: 'Discipline', key: 'discipline_score', color: 'var(--accent)' },
 ];
 
+// Same thresholds as _grade() in backend/scoring/trader_score.py.
+const GRADES = [
+  { name: 'Intermediate', min: 550 },
+  { name: 'Pro', min: 700 },
+  { name: 'Elite', min: 800 },
+];
+
 const fmtPct = v => (typeof v === 'number' ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%` : '—');
 const retColor = v => (typeof v !== 'number' ? 'var(--text-2)' : v >= 0 ? 'var(--gain-text)' : 'var(--loss-text)');
 
@@ -21,6 +28,7 @@ export function Profile({ authenticated, user }) {
 
   const finalScore = scoreData ? scoreData.final_score : null;
   const grade = scoreData?.grade || null;
+  const nextGrade = finalScore == null ? null : GRADES.find(g => finalScore < g.min);
   const factors = FACTOR_DEFS.map(f => {
     const v = scoreData?.breakdown?.[f.key];
     return { name: f.name, val: typeof v === 'number' ? v : '—', pct: typeof v === 'number' ? v : 0, color: f.color };
@@ -114,9 +122,9 @@ export function Profile({ authenticated, user }) {
             </div>
             <div className="muted" style={{ fontSize: 'var(--fs-sm)', margin: 'var(--s1) 0 var(--s4)' }}>
               {finalScore == null ? 'No score yet'
-                : 500 - finalScore > 0
-                ? <>{500 - finalScore} points to <strong style={{ color: 'var(--text)' }}>Disciplined</strong> (500)</>
-                : 'Top tier reached'}
+                : nextGrade
+                ? <>{nextGrade.min - finalScore} points to <strong style={{ color: 'var(--text)' }}>{nextGrade.name}</strong> ({nextGrade.min})</>
+                : 'Top grade reached'}
             </div>
             {factors.map(f => (
               <div key={f.name} className="factor">

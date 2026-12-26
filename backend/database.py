@@ -45,22 +45,33 @@ async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await _ensure_username_lower_index()
+    await _ensure_unique_index(
+        "uq_daily_value_portfolio_date", "daily_portfolio_values (portfolio_id, date)",
+        "daily value index; a portfolio probably has two values for one date",
+    )
+    await _ensure_unique_index(
+        "uq_trader_score_user_season", "trader_scores (user_id, season_id)",
+        "trader score index; a user probably has two scores for one season",
+    )
+
+
+async def _ensure_unique_index(name: str, target: str, problem: str):
+    """create_all never adds an index to an existing table, so make sure a
+    unique index exists on databases created before it. Idempotent. If
+    existing rows already collide the build fails: warn and carry on rather
+    than refuse to start. Arguments are trusted constants, never user input."""
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS {name} ON {target}"))
+    except Exception as e:
+        logger.warning(
+            "Could not create %s. Resolve manually. (%s)", problem, type(e).__name__,
+        )
 
 
 async def _ensure_username_lower_index():
-    """create_all never adds an index to an existing table, so make sure the
-    case-insensitive username index exists on databases created before it.
-    Idempotent. If existing rows already collide (e.g. "Bob" and "bob") the
-    build fails: warn and carry on rather than refuse to start."""
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username_lower "
-                "ON users (lower(username))"
-            ))
-    except Exception as e:
-        logger.warning(
-            "Could not create case-insensitive username index; existing "
-            "usernames probably collide ignoring case. Resolve manually. (%s)",
-            type(e).__name__,
-        )
+    """Case-insensitive username uniqueness, for existing databases."""
+    await _ensure_unique_index(
+        "ix_users_username_lower", "users (lower(username))",
+        "case-insensitive username index; existing usernames probably collide ignoring case",
+    )

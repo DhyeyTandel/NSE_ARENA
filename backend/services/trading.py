@@ -34,6 +34,7 @@ from engine.validator import (
     MarketClosedError,
     Validator,
 )
+from services.settlement import settle_due_positions
 
 fee_engine = FeeEngine()
 settlement_engine = SettlementEngine()
@@ -106,13 +107,16 @@ async def execute_validated_trade(
         limit_price=limit_price if order_type == "limit" else Decimal("0"),
     )
 
-    pos_holdings_result = await db.execute(
-        select(Position).where(
-            Position.portfolio_id == portfolio.id,
-            Position.state == "confirmed",
-        )
+    now = datetime.now(timezone.utc)
+    # Settle anything due first, so a sell works even if the background
+    # maintenance pass has not run yet.
+    await settle_due_positions(db, portfolio_id=portfolio.id, now=now)
+
+    lots_result = await db.execute(
+        select(Position).where(Position.portfolio_id == portfolio.id)
     )
-    holdings = {pos.ticker: pos.quantity for pos in pos_holdings_result.scalars().all()}
+    lots = lots_result.scalars().all()
+    holdings = {pos.ticker: pos.quantity for pos in lots if pos.state == "confirmed"}
 
     validator = Validator()
     try:
@@ -149,7 +153,12 @@ async def execute_validated_trade(
 
     # position_size_pct is a ratio, not a stored money amount — TradeRecord
     # stores it as a plain Float column, so drop out of Decimal here.
-    pre_trade_portfolio_value = portfolio.cash_balance
+    # Portfolio value here is cash plus the cost basis of every held lot
+    # (settled or not). Dividing by cash alone would inflate the share as
+    # cash runs down.
+    pre_trade_portfolio_value = portfolio.cash_balance + sum(
+        (lot.avg_price * lot.quantity for lot in lots), Decimal("0")
+    )
     position_size_pct = (
         float((execution_price * quantity) / pre_trade_portfolio_value)
         if pre_trade_portfolio_value > 0 else 0.0
@@ -172,16 +181,20 @@ async def execute_validated_trade(
             )
         portfolio.cash_balance -= total_cost
 
-        settlement_date = settlement_engine.calculate_settlement_date(datetime.now(timezone.utc))
+        settlement_date = settlement_engine.calculate_settlement_date(now)
 
-        # Check for existing position with lock to prevent TOCTOU
+        # Merge only into this settlement date's pending lot (locked to
+        # prevent TOCTOU), never into a confirmed holding: new shares must
+        # not become sellable before they settle.
         pos_result = await db.execute(
             select(Position).where(
                 Position.portfolio_id == portfolio.id,
                 Position.ticker == ticker,
-            ).with_for_update()
+                Position.state == "pending",
+                Position.settlement_date == settlement_date,
+            ).order_by(Position.id).with_for_update()
         )
-        existing_pos = pos_result.scalar_one_or_none()
+        existing_pos = pos_result.scalars().first()
 
         if existing_pos:
             total_qty = existing_pos.quantity + quantity
@@ -244,7 +257,7 @@ async def execute_validated_trade(
         quantity=quantity,
         price=execution_price,
         fees=fees.total,
-        settlement_date=settlement_engine.calculate_settlement_date(datetime.now(timezone.utc)),
+        settlement_date=settlement_engine.calculate_settlement_date(now),
         stop_loss_set=stop_loss_price > 0,
         position_size_pct=round(position_size_pct, 4),
         source=source,

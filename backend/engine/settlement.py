@@ -1,12 +1,21 @@
 # engine/settlement.py
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from enum import Enum
 import pytz
 
 from . import market_calendar
 
 IST = pytz.timezone("Asia/Kolkata")
+SETTLEMENT_TIME = time(18, 0)  # IST
+
+
+def to_ist(dt: datetime) -> datetime:
+    """IST view of an aware datetime, or of a naive UTC one (how the
+    database stores DateTime columns)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(IST)
 
 
 class PositionState(Enum):
@@ -45,6 +54,16 @@ class SettlementEngine:
 
         return next_day.strftime("%Y-%m-%d")
 
+    @staticmethod
+    def is_due(settlement_date: str, now: datetime) -> bool:
+        """The one settlement rule: an earlier settlement date is always due,
+        today's is due from 6 PM IST. `now` is aware, or naive UTC."""
+        local = to_ist(now)
+        today = local.date().isoformat()
+        return settlement_date < today or (
+            settlement_date == today and local.time() >= SETTLEMENT_TIME
+        )
+
     def create_pending_position(self, ticker: str, quantity: int,
                                  price: float, trade_date: datetime) -> Position:
         """Create a new pending position from a buy trade"""
@@ -60,17 +79,14 @@ class SettlementEngine:
 
     def settle_positions(self, positions: list[Position]) -> list[Position]:
         """
-        Called at 6 PM IST daily.
-        Convert pending positions to confirmed if settlement date <= today.
+        Convert due pending positions to confirmed (see is_due).
         """
         now = datetime.now(IST)
-        today = now.strftime("%Y-%m-%d")
-        current_time = now.time()
 
         settled = []
         for pos in positions:
             if pos.state == PositionState.PENDING:
-                if pos.settlement_date <= today and current_time.hour >= 18:
+                if self.is_due(pos.settlement_date, now):
                     pos.state = PositionState.CONFIRMED
                     settled.append(pos)
         return settled

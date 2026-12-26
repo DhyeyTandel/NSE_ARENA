@@ -7,12 +7,13 @@ from typing import Literal
 import asyncio
 import time
 
-from database import get_db
+from database import get_db, db_utcnow
 from db.models import User, Portfolio, TradeRecord, Season
 from api.dependencies import get_current_user
 from api.rate_limit import check_rate_limit
 from market_data.fetcher import MarketDataFetcher
 from services.trading import execute_validated_trade, TradeRejected
+from services.seasons import SEASON_ENDED_DETAIL, has_ended
 
 router = APIRouter(prefix="/trades", tags=["trades"])
 
@@ -56,6 +57,8 @@ async def submit_trade(
     season = season_result.scalar_one_or_none()
     if not season:
         raise HTTPException(status_code=400, detail="No active season")
+    if has_ended(season, db_utcnow()):
+        raise HTTPException(status_code=400, detail=SEASON_ENDED_DETAIL)
 
     # Lock portfolio row for update to prevent race conditions
     portfolio_result = await db.execute(

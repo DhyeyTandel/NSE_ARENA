@@ -49,29 +49,34 @@ async def get_portfolio(
     broadcaster = request.app.state.broadcaster
     active_positions = [pos for pos in positions if pos.quantity > 0]
 
-    async def get_price_for_ticker(ticker: str, avg_price: float):
+    async def get_price_for_ticker(ticker: str) -> float | None:
         cached = await broadcaster.get_cached_price(ticker)
         if cached:
-            return cached.get("price", avg_price)
+            return cached.get("price")
         try:
             # Fallback to yfinance in thread pool
             price_data = await asyncio.to_thread(MarketDataFetcher.get_price, ticker)
-            return price_data.get("price", avg_price)
+            return price_data.get("price")
         except Exception:
-            return avg_price
+            return None
 
     # avg_price is Decimal (the DB ledger); current_price here is always a
     # live float quote (Redis cache or yfinance) or that same avg_price as
     # a fallback. This route is pure read/display math mixed with external
     # float market data, not a source of ledger truth, so it drops to
     # float at the read boundary rather than carrying Decimal through PnL
-    # arithmetic mixed with float quotes.
-    prices = await asyncio.gather(*(get_price_for_ticker(pos.ticker, float(pos.avg_price)) for pos in active_positions))
-    price_map = {pos.ticker: price for pos, price in zip(active_positions, prices)}
+    # arithmetic mixed with float quotes. A ticker can have several lots
+    # (settled and unsettled), so quotes are fetched once per ticker and the
+    # avg_price fallback is per lot.
+    tickers = list({pos.ticker for pos in active_positions})
+    prices = await asyncio.gather(*(get_price_for_ticker(t) for t in tickers))
+    price_map = dict(zip(tickers, prices))
 
     for pos in active_positions:
         avg_price = float(pos.avg_price)
-        current_price = price_map.get(pos.ticker, avg_price)
+        current_price = price_map.get(pos.ticker)
+        if current_price is None:
+            current_price = avg_price
         current_value = current_price * pos.quantity
         invested_value = avg_price * pos.quantity
         pnl = current_value - invested_value

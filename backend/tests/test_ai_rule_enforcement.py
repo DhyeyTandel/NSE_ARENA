@@ -189,15 +189,14 @@ async def test_stop_loss_skipped_when_price_missing(env, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stop_loss_on_pending_position_is_logged_not_crashed(env, monkeypatch):
-    """T+1: unsettled shares cannot be sold; the rejection is recorded."""
+async def test_stop_loss_ignores_pending_position(env, monkeypatch):
+    """T+1: unsettled shares cannot be sold, so no sell is attempted."""
     sm, uid = env
     await _add_position(sm, uid, "RELIANCE", 10, 1000.0, state="pending")
     await _run(monkeypatch, sm, _price(900.0), HOLD)
     async with sm() as db:
         assert (await db.execute(select(Position))).scalar_one().quantity == 10
-        rows = (await db.execute(select(AIDecision).order_by(AIDecision.id))).scalars().all()
-        assert rows[0].action == "blocked" and "Stop loss triggered" in rows[0].reasoning
+        assert (await db.execute(select(AIDecision))).scalar_one().action == "hold"
 
 
 @pytest.mark.asyncio
@@ -207,10 +206,11 @@ async def test_cap_trims_repeated_buy(env, monkeypatch):
     await _add_position(sm, uid, "RELIANCE", 10, 1000.0)
     await _run(monkeypatch, sm, _price(1000.0), _buy_json(15))  
     async with sm() as db:
-        pos = (await db.execute(select(Position).where(Position.ticker == "RELIANCE"))).scalar_one()
+        lots = (await db.execute(select(Position).where(Position.ticker == "RELIANCE"))).scalars().all()
         total = 80000.0 + 10 * 1000.0
-        assert pos.quantity * 1000.0 <= MAX_POSITION_PCT * total + 1e-6
-        assert pos.quantity == 18  # 15 requested, trimmed to the 8 that fit
+        held = sum(p.quantity for p in lots)  # the new buy is its own pending lot
+        assert held * 1000.0 <= MAX_POSITION_PCT * total + 1e-6
+        assert held == 18  # 15 requested, trimmed to the 8 that fit
 
 
 @pytest.mark.asyncio

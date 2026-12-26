@@ -4,7 +4,6 @@ import logging
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
-from datetime import timedelta
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -19,6 +18,8 @@ from api.routes import kite as kite_router
 from market_data.broadcaster import PriceBroadcaster, DEFAULT_TICKERS
 from market_data.kite_feed import KiteFeed
 from ai.scheduler import ai_scheduler
+from services.maintenance import maintenance_scheduler
+from services.seasons import season_end_date
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -66,10 +67,11 @@ async def ensure_active_season():
         season = result.scalar_one_or_none()
 
         if not season:
+            start = db_utcnow()
             season = Season(
                 name="Season 1",
-                start_date=db_utcnow(),
-                end_date=db_utcnow() + timedelta(days=30),
+                start_date=start,
+                end_date=season_end_date(start),
                 starting_capital=100000.0,
             )
             db.add(season)
@@ -182,6 +184,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Could not start price polling: %s", e)
 
+    # Settlement, daily values, scores and season rollover. Separate from
+    # the AI scheduler, which does not start without GROQ_API_KEY.
+    try:
+        maintenance_scheduler.start(broadcaster)
+    except Exception as e:
+        logger.warning("Could not start maintenance scheduler: %s", e)
+
     # Start AI agent scheduler
     try:
         await ai_scheduler.start()
@@ -192,6 +201,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     await ai_scheduler.stop()
+    maintenance_scheduler.stop()
     if fanout_task:
         fanout_task.cancel()
         try:
@@ -389,15 +399,16 @@ async def get_trader_score(user_id: int):
     """GET /score/{user_id} — get trader score"""
     from sqlalchemy import select
     from database import async_session
-    from db.models import TraderScore
+    from db.models import Season, TraderScore
 
     async with async_session() as db:
         result = await db.execute(
             select(TraderScore)
-            .where(TraderScore.user_id == user_id)
+            .join(Season, TraderScore.season_id == Season.id)
+            .where(TraderScore.user_id == user_id, Season.is_active == True)
             .order_by(TraderScore.calculated_at.desc())
         )
-        score = result.scalar_one_or_none()
+        score = result.scalars().first()
 
         if not score:
             return {

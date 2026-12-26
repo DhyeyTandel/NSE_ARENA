@@ -80,6 +80,8 @@ class AIScheduler:
         from ai.risk_memory import AIRiskMemory
         from ai.guardrails import STOP_LOSS_PCT, find_stop_loss_breaches, pct_label
         from engine.models import Order, OrderSide, OrderType
+        from services.seasons import has_ended
+        from services.settlement import settle_due_positions
         from services.trading import TradeRejected
 
         logger.info("AI cycle starting...")
@@ -104,6 +106,9 @@ class AIScheduler:
                 if not season:
                     logger.info("No active season — skipping cycle")
                     return
+                if has_ended(season, db_utcnow()):
+                    logger.info("Season has ended, skipping cycle")
+                    return
 
                 # Get portfolio
                 result = await db.execute(
@@ -116,6 +121,16 @@ class AIScheduler:
                 if not portfolio:
                     logger.info("No portfolio for AI user — skipping cycle")
                     return
+
+                # Settle due lots in a short transaction of its own, so the
+                # stop loss and the prompt see what is sellable today. A
+                # failure here must not cost the cycle.
+                try:
+                    async with async_session() as settle_db:
+                        await settle_due_positions(settle_db, portfolio_id=portfolio.id)
+                        await settle_db.commit()
+                except Exception:
+                    logger.error("AI settlement failed", exc_info=True)
 
                 # Get positions
                 result = await db.execute(
@@ -146,11 +161,13 @@ class AIScheduler:
                 # Deterministic stop loss, independent of the model: sell in
                 # full any holding down more than STOP_LOSS_PCT from its
                 # average price, through the same validated trade path the
-                # agent uses. Holdings with no usable quote are left alone.
+                # agent uses. Holdings with no usable quote are left alone,
+                # and so are unsettled lots, which cannot be sold yet.
                 breaches = find_stop_loss_breaches(
                     [
                         {"ticker": p.ticker, "quantity": p.quantity, "avg_price": float(p.avg_price)}
                         for p in positions
+                        if p.state == "confirmed"
                     ],
                     market_data,
                 )
@@ -175,7 +192,7 @@ class AIScheduler:
                             market_data,
                         )
                     except TradeRejected as e:
-                        # e.g. shares still pending T+1 settlement, or market closed
+                        # e.g. market closed or circuit breaker
                         row = AIDecision(
                             action="blocked", ticker=b["ticker"], quantity=b["quantity"],
                             reasoning=f"Stop loss triggered for {b['ticker']} "
@@ -231,6 +248,8 @@ class AIScheduler:
                             "ticker": p.ticker,
                             "quantity": p.quantity,
                             "avg_price": float(p.avg_price),
+                            "state": p.state,
+                            "settlement_date": p.settlement_date,
                         }
                         for p in positions
                     ],

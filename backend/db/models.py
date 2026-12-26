@@ -14,6 +14,8 @@ from database import Base, db_utcnow
 # they're derived display values, not accumulated ledger amounts.
 
 USERNAME_LOWER_INDEX = "ix_users_username_lower"
+DAILY_VALUE_INDEX = "uq_daily_value_portfolio_date"
+TRADER_SCORE_INDEX = "uq_trader_score_user_season"
 
 
 class User(Base):
@@ -130,6 +132,10 @@ class TradeRecord(Base):
 
 class TraderScore(Base):
     __tablename__ = "trader_scores"
+    # database.init_db adds this (and the daily value one) to existing tables.
+    __table_args__ = (
+        Index(TRADER_SCORE_INDEX, "user_id", "season_id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -147,6 +153,9 @@ class TraderScore(Base):
 
 class DailyPortfolioValue(Base):
     __tablename__ = "daily_portfolio_values"
+    __table_args__ = (
+        Index(DAILY_VALUE_INDEX, "portfolio_id", "date", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     portfolio_id = Column(Integer, ForeignKey("portfolios.id"), nullable=False)

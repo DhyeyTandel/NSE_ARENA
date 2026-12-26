@@ -64,6 +64,8 @@ export function PositionsTable({ positions, livePrices = {}, loading = false }) 
     );
   }
 
+  // A ticker can have two rows: settled shares and newer T+1 ones.
+  const holdings = new Set(positions.map(p => p.ticker)).size;
   const invested = positions.reduce((s, p) => s + p.avg_price * p.quantity, 0);
   const money = n => '₹' + n?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -72,7 +74,7 @@ export function PositionsTable({ positions, livePrices = {}, loading = false }) 
       <div className="panel-head">
         <h3 className="panel-title">Open positions</h3>
         <span className="panel-sub">
-          {positions.length} {positions.length === 1 ? 'holding' : 'holdings'} · ₹{Math.round(invested).toLocaleString('en-IN')} invested
+          {holdings} {holdings === 1 ? 'holding' : 'holdings'} · ₹{Math.round(invested).toLocaleString('en-IN')} invested
         </span>
       </div>
       <div className="table-wrap">

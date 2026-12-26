@@ -18,9 +18,10 @@ import logging
 
 from sqlalchemy import select
 
-from database import async_session
+from database import async_session, db_utcnow
 from db.models import Portfolio, Season
 from engine.models import Order
+from services.seasons import SEASON_ENDED_DETAIL, has_ended
 from services.trading import TradeRejected, execute_validated_trade
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ class AIOrderExecutionService:
             season = season_result.scalar_one_or_none()
             if not season:
                 raise TradeRejected("no active season")
+            if has_ended(season, db_utcnow()):
+                raise TradeRejected(SEASON_ENDED_DETAIL)
 
             portfolio_result = await db.execute(
                 select(Portfolio).where(

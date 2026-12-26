@@ -128,9 +128,11 @@ Kill switch: trading halted if drawdown exceeds {pct_label(MAX_DRAWDOWN_PCT)}
             return "No open positions."
         lines = []
         for p in positions:
-            lines.append(
-                f"  {p['ticker']}: {p['quantity']} shares @ ₹{p['avg_price']:,.2f}"
-            )
+            line = f"  {p['ticker']}: {p['quantity']} shares @ ₹{p['avg_price']:,.2f}"
+            if p.get("state") == "pending":
+                after = p.get("settlement_date") or "settlement"
+                line += f" (T+1, sellable after {after})"
+            lines.append(line)
         return "\n".join(lines)
 
     def _to_order(self, decision: dict):
